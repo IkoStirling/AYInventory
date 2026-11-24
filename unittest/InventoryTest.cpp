@@ -32,6 +32,22 @@ Store makeStore()
     return std::move(*store);
 }
 
+void childBindingCanPrecedeParentBinding()
+{
+    Definition holder{.id="holder", .abilityConfiguration=5, .attachmentSlots={{"part", {"module"}}}};
+    Definition module{.id="module", .abilityConfiguration=6};
+    Store store = Store::create(1, {holder, module}).value();
+    const Location drop{Place::World, "child-drop", ""};
+    const Location attached{Place::Attachment, "parent", "part"};
+    check(store.createItem({"child", "module", 1, drop}).has_value(), "create child");
+    check(store.createItem({"parent", "holder", 1, {Place::World, "parent-drop", ""}}).has_value(), "create parent");
+    check(store.transfer("child", drop, attached, "assemble").has_value(), "attach child");
+    auto restored = Store::create(1, {holder, module}).value();
+    check(restored.restore(store.snapshot()).has_value(), "restore bound attachment");
+    check(restored.findItem("child")->abilityBindingId == store.findItem("child")->abilityBindingId,
+          "preserve child binding");
+}
+
 void catalogAndTransfers()
 {
     check(!Store::create(1, {{"bad", 0}}), "zero stack rejected");
@@ -578,6 +594,7 @@ void heldConsumptionRetiresOnlySpentInstances()
 int main()
 {
     try {
+        childBindingCanPrecedeParentBinding();
         catalogAndTransfers();
         batchTransferSwapsAndRestoresReceipt();
         batchTransferKeepsPendingReservations();

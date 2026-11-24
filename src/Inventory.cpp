@@ -883,13 +883,16 @@ Result<void> Store::restore(const Snapshot& saved)
         for (auto it = pending.begin(); it != pending.end(); ++it) {
             if (it->second.location.place == Place::Attachment
                 && !next._items.contains(it->second.location.ownerId)) continue;
-            if (eligible == pending.end()
-                || it->second.abilityBindingId < eligible->second.abilityBindingId)
-                eligible = it;
+            eligible = it;
+            break;
         }
         if (eligible == pending.end())
             return reject<void>(Error::Incompatible, "attachment parent missing or cyclic");
-        if (auto result = next.createItem(eligible->second); !result) return result;
+        const auto& item = eligible->second;
+        if (item.abilityBindingId >= saved.nextAbilityBindingId)
+            return reject<void>(Error::Invalid, "Ability binding allocator watermark is stale");
+        if (auto result = next.validateItem(item); !result) return result;
+        next._items.emplace(item.id, item);
         pending.erase(eligible);
     }
     for (const auto& id : saved.retiredItemIds) {
