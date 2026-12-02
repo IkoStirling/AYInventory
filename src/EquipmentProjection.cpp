@@ -94,9 +94,13 @@ Result<EquipmentProjection> EquipmentProjection::adoptRestored(
             }
         }
         const auto selected = runtime.equipped(actor);
-        if (!selected)
+        if (!selected) {
+            if (selected.error().code == ability::Error::Missing
+                && equippedBindings.empty() && projection._knownItems.empty())
+                return projection;
             return reject<EquipmentProjection>(Error::Stale,
                 "Restored Ability actor unavailable");
+        }
         if (*selected) {
             if (!equippedBindings.contains(**selected))
                 return reject<EquipmentProjection>(Error::Stale,

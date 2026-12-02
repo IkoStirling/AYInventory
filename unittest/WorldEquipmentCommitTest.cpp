@@ -80,6 +80,96 @@ struct PickupHost final : i::IDurablePickupHost {
     i::Result<void> cleanupCommittedPickup(const i::InteractionCandidate&) override
     { present = false; return {}; }
 };
+
+bool restoresStatsOnlyEquipment(ayt::app::SaveGameService& saves, bool group)
+{
+    const auto attack = s::statId("attack");
+    const i::Location world{i::Place::World, "cccccccccccccccccccccccccccccccc", {}};
+    const i::Location chest{i::Place::Equipment, "alpha", "chest"};
+    i::Definition armour;
+    armour.id = "armour";
+    armour.equipSlots = {"chest"};
+    armour.statBonuses = {{attack, 3}};
+    auto fresh = i::Store::create(1, {armour});
+    check(fresh, "stat-only equipment catalog");
+    check(fresh->addEquipmentOwner({"alpha", {"chest"}}), "stat-only actor owner");
+    check(fresh->addEquipmentOwner({"beta", {"chest"}}), "empty actor owner");
+    check(fresh->createItem({"armour-1", "armour", 1, world}), "world armour");
+    auto liveStore = *fresh;
+    auto restoredStore = *fresh;
+    ayt::app::WorldStateLedger liveLedger, restoredLedger;
+    auto liveStats = stats();
+    auto restoredStats = stats();
+    auto liveEmptyStats = stats();
+    auto restoredEmptyStats = stats();
+    a::Runtime liveAbility(catalog());
+    a::Runtime restoredAbility(catalog());
+    const a::Identity alpha{1,20,1}, beta{1,21,1};
+    auto liveProjection = i::EquipmentProjection::create(alpha, 1);
+    auto restoredProjection = i::EquipmentProjection::create(alpha, 1);
+    auto liveEmptyProjection = i::EquipmentProjection::create(beta, 1);
+    auto restoredEmptyProjection = i::EquipmentProjection::create(beta, 1);
+    check(liveProjection && restoredProjection && liveEmptyProjection
+        && restoredEmptyProjection, "stat-only projections");
+    const i::ModifierFactory modifier = [](const auto& profile, std::size_t index) {
+        const auto& bonus = profile.statBonuses[index];
+        return s::Modifier{.handle=1200+index,.effect=1200,.rule=index+1,
+            .target=bonus.statId,.zone=1,.value=bonus.flat};
+    };
+    const auto roundTrip = [&](auto& liveAdapter, auto& restoredAdapter, const char* slot) {
+        PickupHost host;
+        i::WorldItemCommit commit(liveStore, liveLedger, saves, slot);
+        const i::InteractionCandidate pickup{i::InteractionCandidate::Kind::Pickup,
+            world.ownerId, "armour-1", 1.0};
+        auto picked = commit.pickup(host, pickup, "alpha", chest,
+            "equip-armour-1", "equip/armour-1", liveAdapter.extension());
+        check(picked && picked->status == i::WorldCommitStatus::Committed
+            && liveStats.read(attack)->effective == 13 && !host.present,
+            "stat-only armour pickup must commit");
+        check(!liveAbility.equipped(alpha) && !liveAbility.equipped(beta),
+            "pure Stats commits must not create Ability actors");
+        auto restored = i::restoreWorldItemCommitSlot(restoredStore, restoredLedger,
+            saves, slot, [&](ayt::app::SaveParticipantBundle& bundle, std::string& error) {
+                return restoredAdapter.registerRestoreSections(bundle, error);
+            }, {}, [&](const i::Store& candidate,
+                       const ayt::app::WorldStateLedger& candidateLedger, std::string& error) {
+                return restoredAdapter.prepareRestored(candidate, candidateLedger, error);
+            }, [&](std::string& error) { return restoredAdapter.publishRestoredChecked(error); });
+        if (!restored) {
+            std::cerr << slot << ": " << restored.error().message << '\n';
+            check(restoredStore.findItem("armour-1")->location == world
+                && restoredStats.read(attack)->effective == 10,
+                "failed restore must leave the active Store and Stats unchanged");
+            return false;
+        }
+        return true;
+    };
+
+    bool restored = false;
+    if (group) {
+        i::WorldEquipmentGroupCommitAdapter live(liveAbility, {
+            {&liveStats, &*liveProjection, "alpha", "", modifier},
+            {&liveEmptyStats, &*liveEmptyProjection, "beta", "", modifier}}, "party");
+        i::WorldEquipmentGroupCommitAdapter reload(restoredAbility, {
+            {&restoredStats, &*restoredProjection, "alpha", "", modifier},
+            {&restoredEmptyStats, &*restoredEmptyProjection, "beta", "", modifier}}, "party");
+        restored = roundTrip(live, reload, "stats-only-group");
+    } else {
+        i::WorldEquipmentCommitAdapter live(liveStats, liveAbility, *liveProjection,
+            "alpha", "", "alpha-equipment", modifier);
+        i::WorldEquipmentCommitAdapter reload(restoredStats, restoredAbility,
+            *restoredProjection, "alpha", "", "alpha-equipment", modifier);
+        restored = roundTrip(live, reload, "stats-only-single");
+    }
+    if (!restored) return false;
+    check(restoredStore.findItem("armour-1")->location == chest
+        && restoredStats.read(attack)->effective == 13
+        && restoredEmptyStats.read(attack)->effective == 10
+        && restoredLedger.hasReceipt("equip-armour-1")
+        && !restoredAbility.equipped(alpha) && !restoredAbility.equipped(beta),
+        "restore recovers Stats, ownership and receipt without Ability actors");
+    return true;
+}
 }
 
 int main()
@@ -323,6 +413,9 @@ int main()
             && reloadedPartyAbility.equipped(alpha)->has_value()
             && reloadedPartyAbility.equipped(beta)->has_value(),
             "restart restores both Stats and shared Ability once");
+        const bool statsOnlySingle = restoresStatsOnlyEquipment(saves, false);
+        const bool statsOnlyGroup = restoresStatsOnlyEquipment(saves, true);
+        check(statsOnlySingle && statsOnlyGroup, "restore pure Stats equipment");
         fs::remove_all(root, ec);
         std::cout << "AYInventory: durable equipment pickup and restart passed\n";
         return 0;

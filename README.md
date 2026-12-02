@@ -152,7 +152,8 @@ Host 必须能独立验证批内每个目标；仅沿当前视线确定一个焦
 Ability 状态存为两个节。恢复时依次注册节、对已恢复 Store 调用
 `prepareRestored`、通过 `publishRestoredChecked` 发布；
 `EquipmentProjection::adoptRestored` 会从同槽的所有权、修正值和 Ability 状态
-重建其非持久策略状态，不重复叠加数值。该适配一次负责一个角色及一套 Ability
+重建其非持久策略状态，不重复叠加数值。只有属性加成或装备栏为空的角色，可以在没有
+Ability 运行时条目的状态下恢复。该适配一次负责一个角色及一套 Ability
 Runtime。`WorldEquipmentGroupCommitAdapter` 接受按稳定角色 ID 排序的 1～32 个
 角色，把每名角色的完整 Stats 写入独立具名节，只把共享的完整 Ability Runtime
 写入一个节。它在一个候选上逐名同步装备投影，读档时逐名核对；任一角色不一致则
