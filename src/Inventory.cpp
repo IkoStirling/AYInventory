@@ -208,6 +208,8 @@ Result<void> Store::transfer(std::string_view itemId,
         }
         return reject<void>(Error::Duplicate, "request ID reused for another transfer");
     }
+    if (_itemHolds.contains(requestId) || _completedConsumptions.contains(requestId))
+        return reject<void>(Error::Duplicate, "transfer request ID belongs to an item hold");
     const auto found = _items.find(std::string(itemId));
     if (found == _items.end()) return reject<void>(Error::Missing, "item missing");
     if (isReserved(itemId))
@@ -256,6 +258,8 @@ Result<void> Store::transferBatch(std::span<const TransferMove> moves,
         }
         return {};
     }
+    if (_itemHolds.contains(requestId) || _completedConsumptions.contains(requestId))
+        return reject<void>(Error::Duplicate, "transfer request ID belongs to an item hold");
     Store staged = *this;
     for (const auto& [id, move] : ordered) {
         const auto item = _items.find(id);
@@ -345,6 +349,8 @@ Result<void> Store::transferPortionsBatch(
         }
         return {};
     }
+    if (_itemHolds.contains(requestId) || _completedConsumptions.contains(requestId))
+        return reject<void>(Error::Duplicate, "transfer request ID belongs to an item hold");
     Store staged=*this;
     for (const auto& [id,move]:ordered) {
         const auto found=_items.find(id);
@@ -599,7 +605,6 @@ Result<void> Store::reserveItems(std::string_view definitionId,
         || requestId.empty())
         return reject<void>(Error::Invalid, "incomplete item hold request");
     if (_reservations.contains(requestId) || _completedCrafts.contains(requestId)
-        || _completedTransfers.contains(requestId)
         || _completedConsumptions.contains(requestId))
         return reject<void>(Error::Duplicate, "item hold request ID reused");
     if (const auto existing = _itemHolds.find(requestId);
@@ -610,6 +615,8 @@ Result<void> Store::reserveItems(std::string_view definitionId,
             ? Result<void>{}
             : reject<void>(Error::Duplicate, "item hold request changed");
     }
+    if (_completedTransfers.contains(requestId))
+        return reject<void>(Error::Duplicate, "item hold request ID reused");
     if (!hasContainer(sourceContainerId) || !findDefinition(definitionId))
         return reject<void>(Error::Missing, "item hold container or definition missing");
     try {
@@ -961,9 +968,10 @@ Result<void> Store::restore(const Snapshot& saved)
                 return reject<void>(Error::Invalid, "pending craft recipe not fully reserved");
         next._reservations.emplace(request, craft);
     }
+    // Older writers could publish a transfer receipt after claiming the same
+    // ID for an item hold. Recover both typed records from those snapshots.
     for (const auto& [request, hold] : saved.pendingItemHolds) {
         if (request.empty() || next._reservations.contains(request)
-            || next._completedTransfers.contains(request)
             || next._completedCrafts.contains(request)
             || saved.completedConsumptions.contains(request)
             || hold.sourceContainerId.empty() || hold.definitionId.empty()
@@ -1006,7 +1014,6 @@ Result<void> Store::restore(const Snapshot& saved)
         if (holdRequest.empty() || completionRequest.empty()
             || next._itemHolds.contains(holdRequest)
             || next._reservations.contains(holdRequest)
-            || next._completedTransfers.contains(holdRequest)
             || next._completedCrafts.contains(holdRequest))
             return reject<void>(Error::Invalid,
                 "invalid completed item consumption receipt");

@@ -32,6 +32,62 @@ Store makeStore()
     return std::move(*store);
 }
 
+void itemHoldIdsAreProtectedByTransfers()
+{
+    auto store = makeStore();
+    const Location heldSlot{Place::Container, "chest", "a"};
+    const Location source{Place::Container, "chest", "b"};
+    const Location destination{Place::Container, "stash", "a"};
+    const std::string shared = "shared-request";
+    check(store.addContainer({"stash", {"a"}}).has_value(), "destination container");
+    check(store.createItem({"held", "potion", 3, heldSlot}).has_value(), "held item");
+    check(store.createItem({"other", "iron-sword", 1, source}).has_value(), "other item");
+    check(store.reserveItems("potion", 1, "chest", shared).has_value(), "reserve hold ID");
+    const auto duplicate = [](const Result<void>& result) {
+        return !result && result.error().code == Error::Duplicate;
+    };
+    check(duplicate(store.transfer("other", source, destination, shared)),
+          "single transfer rejects active hold ID");
+    const std::vector<TransferMove> batch{{"other", source, destination}};
+    check(duplicate(store.transferBatch(batch, shared)),
+          "batch transfer rejects active hold ID");
+    const std::vector<PortionMove> portions{{"other", source, 1, 1, {}, destination}};
+    check(duplicate(store.transferPortionsBatch(portions, shared)),
+          "portion batch rejects active hold ID");
+    check(store.findItem("other")->location == source
+          && !store.snapshot().completedTransfers.contains(shared),
+          "conflict leaves other ownership and transfer receipt unchanged");
+
+    auto checked = makeStore();
+    check(checked.restore(store.snapshotWithReservations()).has_value()
+          && checked.findItemHold(shared), "valid pending hold round trips");
+    check(checked.consumeHeldItems(shared, "completion").has_value(), "consume hold");
+    check(duplicate(checked.transfer("other", source, destination, shared)),
+          "transfer rejects ID of consumed hold");
+
+    auto legacyStore = store;
+    check(legacyStore.transfer("other", source, destination, "legacy-transfer").has_value(),
+          "make exact transfer receipt for the legacy input");
+    auto legacy = legacyStore.snapshotWithReservations();
+    auto receipt = legacy.completedTransfers.extract("legacy-transfer");
+    receipt.key() = shared;
+    legacy.completedTransfers.insert(std::move(receipt));
+    auto loaded = makeStore();
+    check(loaded.restore(legacy).has_value()
+          && loaded.findItemHold(shared)
+          && loaded.findItem("other")->location == destination,
+          "recover both typed records from older colliding snapshot");
+    check(loaded.reserveItems("potion", 1, "chest", shared).has_value()
+          && loaded.transfer("other", source, destination, shared).has_value(),
+          "preserve exact retry of both historical operations");
+    check(loaded.consumeHeldItems(shared, "completion").has_value(),
+          "complete the preserved historical reservation");
+    check(checked.restore(loaded.snapshotWithReservations()).has_value()
+          && checked.findItem("held")->quantity == 2
+          && checked.consumeHeldItems(shared, "completion").has_value(),
+          "older transfer receipt and completed hold round trip together");
+}
+
 void childBindingCanPrecedeParentBinding()
 {
     Definition holder{.id="holder", .abilityConfiguration=5, .attachmentSlots={{"part", {"module"}}}};
@@ -618,6 +674,7 @@ int main()
 {
     try {
         childBindingCanPrecedeParentBinding();
+        itemHoldIdsAreProtectedByTransfers();
         catalogAndTransfers();
         batchTransferSwapsAndRestoresReceipt();
         batchTransferKeepsPendingReservations();

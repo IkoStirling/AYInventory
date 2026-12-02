@@ -202,6 +202,7 @@ public:
 
     /// Transfer one entire instance. expectedSource prevents stale repeats;
     /// requestId makes exact retries idempotent, including after load.
+    /// Transfer request IDs cannot claim active or consumed item hold IDs.
     Result<void> transfer(std::string_view itemId, const Location& expectedSource,
                           Location destination, std::string requestId);
     /// Move a bounded set of whole instances as one transaction. Final-state
