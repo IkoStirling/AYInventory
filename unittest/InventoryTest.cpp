@@ -589,6 +589,29 @@ void heldConsumptionRetiresOnlySpentInstances()
           && assembly->findItemHold("assembly/hold"),
           "full consumption cannot orphan an attached part");
 }
+#ifdef AY_INVENTORY_JSON
+void snapshotJsonEnforcesTheSameSizeInBothDirections()
+{
+    constexpr std::size_t budget = 8u * 1024u * 1024u;
+    auto snapshot = makeStore().snapshot();
+    auto& receipt = snapshot.completedTransfers["move"];
+    receipt = "stored receipt";
+    const auto small = encodeSnapshotJson(snapshot);
+    check(small && small->size() < budget, "small inventory snapshot fits the codec budget");
+    receipt.append(budget - small->size(), 'a');
+
+    const auto full = encodeSnapshotJson(snapshot);
+    check(full && full->size() == budget, "encode accepts the inclusive budget boundary");
+    const auto decoded = decodeSnapshotJson(*full);
+    check(decoded && decoded->completedTransfers.at("move") == receipt,
+          "decode accepts the inclusive budget boundary");
+
+    receipt.push_back('a');
+    const auto oversized = encodeSnapshotJson(snapshot);
+    check(!oversized && oversized.error().message == "inventory payload exceeds 8 MiB",
+          "encode rejects payloads beyond the decoder's size limit");
+}
+#endif
 } // namespace
 
 int main()
@@ -607,6 +630,9 @@ int main()
         replaySafeStackMerges();
         attachedPartsFollowEquipmentAndRestore();
         heldConsumptionRetiresOnlySpentInstances();
+#ifdef AY_INVENTORY_JSON
+        snapshotJsonEnforcesTheSameSizeInBothDirections();
+#endif
         std::cout << "AYInventory: all ownership tests passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -9,6 +9,7 @@
 namespace ayt::inventory {
 namespace {
 using Json = nlohmann::json;
+constexpr std::size_t kMaxSnapshotJsonBytes = 8u * 1024u * 1024u;
 
 template<class T> Result<T> invalid(std::string message)
 {
@@ -156,7 +157,10 @@ Result<std::string> encodeSnapshotJson(const Snapshot& snapshot)
             for (const auto& [hold, request] : snapshot.completedConsumptions)
                 root["consumptions"].push_back({{"hold", hold},
                     {"request", request}});
-        return root.dump();
+        auto payload = root.dump();
+        if (payload.size() > kMaxSnapshotJsonBytes)
+            return invalid<std::string>("inventory payload exceeds 8 MiB");
+        return payload;
     } catch (const std::exception& ex) {
         return invalid<std::string>(ex.what());
     }
@@ -164,7 +168,7 @@ Result<std::string> encodeSnapshotJson(const Snapshot& snapshot)
 
 Result<Snapshot> decodeSnapshotJson(std::string_view payloadJson)
 {
-    if (payloadJson.size() > 8u * 1024u * 1024u)
+    if (payloadJson.size() > kMaxSnapshotJsonBytes)
         return invalid<Snapshot>("inventory payload exceeds 8 MiB");
     try {
         const auto root = Json::parse(payloadJson.begin(), payloadJson.end());
